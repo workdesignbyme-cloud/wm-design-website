@@ -27,7 +27,7 @@ const html="<!doctype html>\n<html lang=\"th\"><head><meta charset=\"utf-8\"><me
 /* EMY visual identity refresh — preserve existing application behavior */
 :root{color-scheme:dark;--emy-gold:#e9bd68;--emy-gold2:#fff0c6;--emy-ink:#090806;--emy-panel:#17140f;--emy-line:rgba(233,189,104,.28);--emy-muted:#b9ae9b}
 *{box-sizing:border-box}
-body{background:radial-gradient(ellipse at 50% -18%,#594020 0%,#19130d 34%,#080706 76%);color:#f7f0e4;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+body{background:radial-gradient(ellipse at 50% -18%,#594020 0%,#19130d 34%,#080706 76%);color:#f7f0e4;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
 header{max-width:1320px;padding:24px 22px 16px}
 header h1{font-size:clamp(24px,4vw,39px);font-weight:900;letter-spacing:1.6px;color:#fff8e9}
 .headleft{gap:18px}
