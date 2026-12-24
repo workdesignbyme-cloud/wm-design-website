@@ -33,10 +33,12 @@ const html=`<!doctype html>\n<html lang="th"><head><meta charset="utf-8"><meta n
 #orgSuite .suite-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #orgSuite .suite-head h2{margin:0;color:#f4d99f;font-size:22px}
 #orgSuite .suite-head p{margin:5px 0;color:#b9ae9b;font-size:12px}
-#moduleGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:13px 0}
-.module-card{background:linear-gradient(145deg,#211b12,#100e0a);border:1px solid #59452a;border-radius:15px;color:#f2dfb7;text-align:left;padding:15px;min-height:112px}
-.module-card:hover,.module-card.active{border-color:#e9bd68;box-shadow:0 0 0 1px #e9bd68}
-.module-card .mi{font-size:25px}.module-card b{display:block;margin:7px 0 3px}.module-card small{color:#b9ae9b;font-size:11px}
+#moduleGrid{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:9px;margin:13px 0}
+.module-card{background:linear-gradient(145deg,#211b12,#100e0a);border:1px solid #59452a;border-radius:14px;color:#f2dfb7;display:grid;place-items:center;min-width:0;min-height:64px;padding:10px 4px;transition:border-color .15s,background .15s,box-shadow .15s}
+.module-card:hover,.module-card:focus-visible{border-color:#e9bd68}.module-card.active{border-color:#f5d58f;background:linear-gradient(145deg,#654923,#302112);box-shadow:0 0 0 1px #e9bd68}
+.module-card .mi{font-size:clamp(26px,3vw,33px);line-height:1;display:block}.module-info{margin:0 0 14px;color:#b9ae9b;font-size:13px;line-height:1.5}
+@media(max-width:1000px){#moduleGrid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+
 #moduleWorkspace{display:none;background:linear-gradient(145deg,#1d1912,#100e0a);border:1px solid #9b753e;border-radius:18px;padding:15px;margin-top:12px}
 #moduleWorkspace.open{display:block}
 #moduleWorkspace h3{margin:0;color:#f4d99f}
@@ -55,7 +57,7 @@ const html=`<!doctype html>\n<html lang="th"><head><meta charset="utf-8"><meta n
 .module-record button{background:#40251b;color:#f5c2a8;border:1px solid #74402b;padding:6px 9px!important}
 .module-empty{padding:18px;text-align:center;color:#b9ae9b;background:#17140f;border:1px dashed #59452a;border-radius:12px}
 .module-foot{color:#b9ae9b;font-size:11px;margin:10px 2px 0;line-height:1.6}
-@media(max-width:650px){#moduleGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.module-card{padding:11px;min-height:104px;font-size:13px}#moduleForm{grid-template-columns:1fr}#moduleForm .wide{grid-column:auto}#moduleWorkspace{padding:11px}}
+@media(max-width:650px){#moduleGrid{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:10px 0}.module-card{padding:9px 3px;min-height:58px;border-radius:12px}.module-card .mi{font-size:28px}#moduleForm{grid-template-columns:1fr}#moduleForm .wide{grid-column:auto}#moduleWorkspace{padding:11px}}
 
 
 .login-mark img{display:block;width:min(176px,100%);height:auto;aspect-ratio:1;margin:0 auto 8px;border-radius:22px;} .brand img{display:block;width:66px;height:66px;object-fit:contain;border-radius:14px} @media(max-width:520px){.brand img{width:48px;height:48px}} #avatar img{object-fit:contain!important;}
@@ -68,9 +70,10 @@ const html=`<!doctype html>\n<html lang="th"><head><meta charset="utf-8"><meta n
  <button style="padding:8px;border-radius:8px;margin:3px" id="orgImport" type="button" hidden>นำข้อมูลเดิมเข้า</button>
  <button style="padding:8px;border-radius:8px;margin:3px" id="orgBackup" type="button" hidden>สำรองข้อมูลจากเครื่องนี้</button>
  </div>
- <div id="moduleGrid" aria-label="โมดูลบริหารองค์กร"></div>
+ <div id="moduleGrid" role="group" aria-label="เลือกโมดูลบริหารองค์กร"></div>
  <div id="moduleWorkspace" aria-live="polite">
   <div class="module-top"><h3 id="moduleTitle">โมดูล</h3><button id="moduleClose" type="button">ปิด</button></div>
+  <p id="moduleInfo" class="module-info"></p>
   <form id="moduleForm"></form><div id="moduleRecords"></div>
   <p class="module-foot">หมายเหตุ: ดูสถานะฐานข้อมูลด้านบนก่อนบันทึก · นำเข้าข้อมูลเดิมด้วยความยินยอมเท่านั้น · ข้อมูลรายรับและงานเดิมใน Google Sheets ไม่ได้ถูกเขียนทับ</p>
  </div>
