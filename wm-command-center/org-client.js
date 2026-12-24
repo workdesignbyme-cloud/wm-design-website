@@ -39,15 +39,28 @@ function renderOrgStatus(){
   if(save)save.disabled=!orgWritable();
   for(const del of $('moduleRecords').querySelectorAll('button'))del.disabled=!orgWritable()
 }
-function renderModuleGrid(){
-  const grid=$('moduleGrid');grid.replaceChildren();
-  for(const m of orgModules){
-    const b=document.createElement('button');b.type='button';b.className='module-card';
-    b.innerHTML='<span class="mi"></span><b></b><small></small>';
-    b.querySelector('.mi').textContent=m.icon;b.querySelector('b').textContent=m.name;
-    b.querySelector('small').textContent=m.desc+' · '+(orgMode==='checking'||orgMode==='error'?'—':orgRecords(m.id).length)+' รายการ';
-    b.addEventListener('click',()=>openModule(m.id));grid.append(b)
+function moduleCount(id){
+  return orgMode==='checking'||orgMode==='error'||orgMode==='shared-error'?'—':orgRecords(id).length
+}
+function syncModuleSelection(){
+  for(const b of $('moduleGrid').children){
+    const selected=b.dataset.module===activeModule;
+    b.classList.toggle('active',selected);
+    b.setAttribute('aria-expanded',String(selected))
   }
+  const m=orgModules.find(x=>x.id===activeModule);
+  $('moduleInfo').textContent=m?m.desc+' · '+moduleCount(m.id)+' รายการ':''
+}
+function renderModuleGrid(){
+  const grid=$('moduleGrid');
+  if(!grid.children.length)for(const m of orgModules){
+    const b=document.createElement('button');b.type='button';b.className='module-card';
+    b.dataset.module=m.id;
+    b.setAttribute('aria-label',m.name);b.setAttribute('aria-controls','moduleWorkspace');b.title=m.name;
+    const icon=document.createElement('span');icon.className='mi';icon.textContent=m.icon;icon.setAttribute('aria-hidden','true');
+    b.append(icon);b.addEventListener('click',()=>openModule(m.id));grid.append(b)
+  }
+  syncModuleSelection()
 }
 function renderModuleRecords(){
   const box=$('moduleRecords'),module=activeModule,items=orgRecords(module);box.replaceChildren();
@@ -68,7 +81,8 @@ function renderModuleRecords(){
 }
 function openModule(id){
   const m=orgModules.find(x=>x.id===id);if(!m)return;
-  activeModule=id;orgPending=null;$('moduleTitle').textContent=m.icon+' '+m.name;$('moduleWorkspace').classList.add('open');
+  if(activeModule===id){$('moduleWorkspace').scrollIntoView({block:'nearest',behavior:'auto'});return}
+  activeModule=id;orgPending=null;$('moduleTitle').textContent=m.icon+' '+m.name;$('moduleWorkspace').classList.add('open');syncModuleSelection();
   const form=$('moduleForm');form.replaceChildren();
   for(const [name,type,opts] of m.fields){
     const lab=document.createElement('label');lab.textContent=name;let el;
@@ -79,7 +93,9 @@ function openModule(id){
     if(type==='textarea'||name==='รายละเอียด'||name==='หมายเหตุ'||name==='บันทึก'||name.includes('Caption')||name.includes('เนื้อหา'))lab.classList.add('wide');
     lab.append(el);form.append(lab)
   }
-  const save=document.createElement('button');save.type='submit';save.textContent='＋ บันทึกรายการ';form.append(save);renderModuleRecords()
+  const save=document.createElement('button');save.type='submit';save.textContent='＋ บันทึกรายการ';form.append(save);renderModuleRecords();
+  // A compact icon opens the selected module directly below the grid.
+  $('moduleWorkspace').scrollIntoView({block:'nearest',behavior:'auto'})
 }
 function rerenderOrg(){
   renderModuleGrid();
@@ -158,7 +174,12 @@ async function removeOrgRecord(module,id){
   }catch(error){orgMessage=error.message||'ลบไม่สำเร็จ กรุณาโหลดข้อมูลใหม่';alert(orgMessage)}
   finally{orgBusy=false;rerenderOrg()}
 }
-$('moduleClose').addEventListener('click',()=>{$('moduleWorkspace').classList.remove('open');activeModule=null;orgPending=null});
+$('moduleClose').addEventListener('click',()=>{
+  const previous=activeModule;
+  $('moduleWorkspace').classList.remove('open');activeModule=null;orgPending=null;syncModuleSelection();
+  const button=[...$('moduleGrid').children].find(b=>b.dataset.module===previous);
+  if(button)button.focus({preventScroll:true})
+});
 $('orgRefresh').addEventListener('click',()=>refreshOrg(true));
 $('orgBackup').addEventListener('click',()=>{
   try{
