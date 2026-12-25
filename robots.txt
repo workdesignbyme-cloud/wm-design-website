@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://workdesignbyme-cloud.github.io/wm-design-website/sitemap.xml
