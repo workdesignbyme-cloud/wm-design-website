@@ -179,17 +179,7 @@ class GoogleReadonly:
         return result
 
     def values(self, source, title, render):
-        # Escape apostrophes in a sheet name as required by Sheets A1 notation.
-        a1 = "'" + title.replace("'", "''") + "'"
-        result = self.get(source, suffix="/values/" + quote(a1, safe=""), params={
-            "majorDimension":"ROWS", "valueRenderOption": render, "dateTimeRenderOption":"SERIAL_NUMBER"
-        })
-        rows = result.get("values", [])
-        if not isinstance(rows, list) or any(not isinstance(row, list) for row in rows):
-            raise AuditError("Invalid Sheets row structure")
-        if sum(map(len, rows)) > MAX_CELLS:
-            raise AuditError("Tab exceeds safe snapshot size; export it separately")
-        return rows
+        raise AuditError("Full worksheet value reads are disabled in the readiness phase")
 
 
 def readonly_session():
@@ -207,35 +197,74 @@ def readonly_session():
 
 
 def google_snapshot(api: GoogleReadonly, source: Source) -> dict:
-    data = api.metadata(source)
-    tabs, skipped = [], []
-    cell_count = 0
-    props_list = [x.get("properties", {}) for x in data.get("sheets", [])]
-    if source.approved_gid not in {p.get("sheetId") for p in props_list}:
-        raise AuditError("Expected worksheet ID missing; stop before reading rows")
-    for p in props_list:
-        title = p.get("title", "")
-        if not title:
-            continue
-        reason = tab_skip(title, p.get("hidden", False))
-        if reason:
-            skipped.append({"title":title,"gid":p.get("sheetId"),"reason":reason})
-            continue
-        values = api.values(source, title, "UNFORMATTED_VALUE")
-        formulas = api.values(source, title, "FORMULA")
-        cell_count += sum(map(len,values))+sum(map(len,formulas))
-        if cell_count > MAX_SOURCE_CELLS:
-            raise AuditError("Approved source exceeds per-workbook safe local backup limit")
-        tabs.append({"title":title,"gid":p.get("sheetId"),"values":values,"formulas":formulas,"first_row":1})
-    return {"version":SCHEMA_VERSION,"key":source.key,"spreadsheet_id":source.spreadsheet_id,
-            "identity":"verified_google_id","captured_at":dt.datetime.now(dt.timezone.utc).isoformat(),
-            "title":data.get("properties",{}).get("title"),"tabs":tabs,"skipped":skipped,
-            "limitations":["values and formulas only; not full formatting, revision history, Apps Script or hidden/config tabs",
-                           "two sequential reads; a concurrent edit may change formulas/values between calls"]}
+    """Former full-workbook reader is intentionally disabled.
 
+    The exact workbook ID does not attest the business ownership of every tab
+    or individual row. Keep this callable as a fail-closed compatibility shim.
+    """
+    require_sheet(source.key, source.spreadsheet_id)
+    raise AuditError("Raw live snapshots are disabled; run the metadata preflight instead")
+
+
+def google_preflight(api: GoogleReadonly, source: Source) -> dict:
+    """Verify the registered worksheet identity and a bounded header only.
+
+    Return status/counts, never spreadsheet IDs, tab titles, cell values,
+    formulas, customer identities, monetary values or raw response bodies.
+    """
+    require_sheet(source.key, source.spreadsheet_id)
+    data = api.metadata(source)
+    props = [item.get("properties", {}) for item in data.get("sheets", [])]
+    candidates = [p for p in props if p.get("sheetId") == source.approved_gid]
+    if len(candidates) != 1:
+        raise AuditError("Expected unique worksheet ID missing; no cells read")
+    p = candidates[0]
+    title = p.get("title", "")
+    if not title or tab_skip(title, p.get("hidden", False)):
+        raise AuditError("Expected worksheet is hidden or denied; no cells read")
+    result = {"key": source.key, "identity_verified": True,
+              "visible_registered_sheet": True, "workbook_tab_count": len(props),
+              "scope": "metadata_and_header_only", "raw_collection_enabled": False,
+              "production_enabled": False}
+    # The registered jobs workbook and customer lookup may include records
+    # originating in other businesses. Their row-level ownership cannot be
+    # proved by titles or header matches. Do not even query their cells here.
+    if source.key in {"jobs", "customers"}:
+        result["status"] = "requires_separate_wm_only_source"
+        return result
+    # Only the registered ledger/document header tab may receive this bounded,
+    # header-only read. Do not follow other tabs or formula references.
+    ranges = {"ledger": ("A1:H1", 8, "ledger"),
+              "documents": ("A1:I1", 9, "doc_header")}
+    window, width, rule_key = ranges[source.key]
+    grid = p.get("gridProperties", {})
+    if grid.get("rowCount", 0) < 1 or grid.get("columnCount", 0) < width:
+        raise AuditError("Expected header range is outside the registered worksheet")
+    if source.key == "ledger" and title not in {"ชีต1", "Sheet1"}:
+        raise AuditError("Registered ledger worksheet title changed; review before reading")
+    if source.key == "documents" and title != "DocHeader":
+        raise AuditError("Registered document worksheet title changed; review before reading")
+    a1 = "'" + title.replace("'", "''") + "'!" + window
+    payload = api.get(source, suffix="/values/" + quote(a1, safe=""), params={
+        "majorDimension": "ROWS", "valueRenderOption": "FORMATTED_VALUE"
+    })
+    normalized_range = payload.get("range", "")
+    if normalized_range not in {a1, title + "!" + window}:
+        raise AuditError("Returned header range did not match the requested worksheet")
+    rows = payload.get("values", [])
+    if not isinstance(rows, list) or len(rows) > 1 or any(
+            not isinstance(row, list) or len(row) > width for row in rows):
+        raise AuditError("Header response is not bounded; no data retained")
+    _, fields, required = MAP_RULES[rule_key]
+    found = identify_columns(rows, fields, required)
+    result["status"] = "header_verified_review_roles" if found else "requires_header_review"
+    result["matched_field_count"] = len(found[1]) if found else 0
+    return result
 
 def offline_snapshot(source: Source, path: Path, asserted_id: str) -> dict:
     require_sheet(source.key, asserted_id)
+    if source.key in {"jobs", "customers"}:
+        raise AuditError("Mixed jobs/customer sources require a separate attested WM-only source")
     if path.suffix.lower() != ".xlsx" or EXCLUSION_RE.search(path.name):
         raise AuditError("Only attested WM .xlsx exports are accepted; MEMOIR files are excluded")
     try:
@@ -250,6 +279,9 @@ def offline_snapshot(source: Source, path: Path, asserted_id: str) -> dict:
     try:
         for ws in formulas_book.worksheets:
             reason = tab_skip(ws.title, ws.sheet_state != "visible")
+            allowed_titles = {"ledger": {"ชีต1", "Sheet1"}, "documents": {"DocHeader", "DocItems"}}
+            if not reason and ws.title not in allowed_titles.get(source.key, set()):
+                reason = "outside_explicit_offline_sheet_scope"
             if reason:
                 skipped.append({"title":ws.title,"gid":None,"reason":reason})
                 continue
@@ -290,11 +322,11 @@ ALIASES = {
     "outstanding": ("ยอดค้าง", "คงเหลือ", "ยอดคงเหลือ", "outstanding", "balance"),
     "cost": ("ต้นทุนรวม", "ต้นทุน", "ราคาต้นทุน", "cost"),
     "profit": ("กำไรสุทธิ", "กำไร", "profit"),
-    "type": ("ประเภท", "ประเภทรายการ", "ประเภทบัญชี", "ประเภทเอกสาร", "type", "document type"),
+    "type": ("ประเภท", "ประเภทรายการ", "ประเภทบัญชี", "ประเภทเอกสาร", "ประเภท (รายรับ/รายจ่าย)", "type", "document type"),
     "category": ("หมวดหมู่", "หมวด", "category"),
-    "amount": ("ยอดเงิน", "จำนวนเงิน", "ราคา", "amount"),
-    "ref": ("ref", "เลขอ้างอิง", "reference", "เลขที่อ้างอิง", "เลขอ้างอิงรายการ"),
-    "slip_url": ("ลิงก์สลิป", "รูปสลิป", "slip url", "slip link", "url"),
+    "amount": ("ยอดเงิน", "จำนวนเงิน", "จำนวนเงิน (บาท)", "ราคา", "amount"),
+    "ref": ("ref", "เลขอ้างอิง", "reference", "เลขที่อ้างอิง", "เลขอ้างอิงรายการ", "เลขที่รายการ"),
+    "slip_url": ("ลิงก์สลิป", "ลิงก์สลิป (ถ้ามี)", "รูปสลิป", "slip url", "slip link", "url"),
     "detail": ("รายละเอียดเพิ่มเติม", "หมายเหตุ", "รายละเอียด", "detail", "note", "notes"),
     "document_no": ("เลขที่เอกสาร", "doc no", "document no", "เลขที่บิล"),
     "discount": ("ส่วนลด", "discount"),
@@ -452,11 +484,12 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="command",required=True)
     sub.add_parser("inventory",help="print the eight approved source labels only")
-    live=sub.add_parser("google",help="read explicitly selected approved Google Sheets; no mutations")
+    live=sub.add_parser("google",help="metadata and bounded header preflight only; no snapshots or mutations")
     live.add_argument("--source",action="append",required=True,choices=[k for k,v in SOURCES.items() if v.kind=="sheet"])
     offline=sub.add_parser("offline",help="use explicitly attested local XLSX exports without network access")
     offline.add_argument("--manifest",type=Path,required=True,help='JSON array of {"key","spreadsheet_id","path"}')
-    for command in (live,offline):
+    live.add_argument("--confirm-wm-only",action="store_true",required=True)
+    for command in (offline,):
         command.add_argument("--out",type=Path,required=True,help="new private output directory (not a Git repository)")
         command.add_argument("--confirm-wm-only",action="store_true",required=True)
         command.add_argument("--include-records",action="store_true",help="include private row previews in addition to mapping statistics")
@@ -465,6 +498,13 @@ def main(argv=None):
         if args.command=="inventory":
             print(json.dumps([{"key":k,"label":v.label,"kind":v.kind} for k,v in SOURCES.items()],ensure_ascii=False,indent=2))
             return 0
+        if args.command == "google":
+            if len(set(args.source)) != len(args.source):
+                raise AuditError("Duplicate source selected")
+            api = GoogleReadonly(readonly_session())
+            results = [google_preflight(api, require_sheet(key)) for key in args.source]
+            print(json.dumps({"status": "readiness_preflight_only", "sources": results}, ensure_ascii=False))
+            return 0
         # Refuse output below a git checkout: this tool handles confidential business data.
         out=args.out.resolve()
         if any((p/".git").is_file() or (p/".git"/"HEAD").is_file() for p in [out,*out.parents]):
@@ -472,13 +512,7 @@ def main(argv=None):
         if out.exists() or args.out.is_symlink():
             raise AuditError("Choose a new output directory; existing snapshots are never overwritten")
         snapshots=[]
-        if args.command=="google":
-            if len(set(args.source))!=len(args.source):
-                raise AuditError("Duplicate source selected")
-            api=GoogleReadonly(readonly_session())
-            for key in args.source:
-                snapshots.append(google_snapshot(api,require_sheet(key)))
-        else:
+        if args.command == "offline":
             with args.manifest.open(encoding="utf-8") as handle:
                 entries=json.load(handle)
             if not isinstance(entries,list) or not entries:
