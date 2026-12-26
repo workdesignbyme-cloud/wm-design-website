@@ -1,145 +1,108 @@
-# WM BUSINESS HUB — read-only data discovery & backup foundation
+# WM BUSINESS HUB — read-only readiness gate
 
-This is an executable, owner-operated **read-only** source audit tool. The
-existing schema branch, live Google Sheets, Apps Script, Render and Business
-Hub production remain untouched. No database import is implemented or authorized
-by running the tool.
+This owner-operated foundation is **not a production integration**. The live
+Google path is intentionally limited to metadata and a single bounded header
+row on eligible sources; it never exports live rows, formulas, customer
+history, payment records, credentials, or a raw workbook. There is no
+database import, write API, or migration in this branch.
 
-The authoritative scope is the user's eight sources recorded in the 14 Dec
-conversation and the existing data-source inventory. The registry in
-`source_audit.py` is deliberately restrictive:
+## Source scope
 
-| Source key | Scope |
+The existing registry contains four spreadsheet identities and four
+inventory-only sources. An exact spreadsheet ID is necessary, but it does
+not establish ownership of all its rows or tabs.
+
+| Key | Readiness scope |
 |---|---|
-| jobs | รายการงานและกำไร ปี 2569 |
-| customers | ฐานข้อมูลและประวัติลูกค้า |
-| ledger | บันทึกรายรับ–รายจ่าย |
-| documents | ตั้งค่าเอกสารขายและใบเสร็จ |
-| line | LINE OA — inventory only, no private chat access |
-| billing | Existing Billing App — inventory only |
-| command_center | Existing WM/EMY Command Center — inventory only |
-| website | Existing WM website — inventory only |
+| jobs | Exact registered workbook/worksheet metadata only; must establish a separately verified WM-only source before raw use |
+| customers | Exact registered workbook/worksheet metadata only; a search/lookup view is not an attested customer-history feed |
+| ledger | Exact registered worksheet metadata; one bounded header row only |
+| documents | Exact registered header worksheet metadata; one bounded header row only |
+| line, billing, command_center, website | Inventory only; no fetching through this CLI |
 
-**Explicitly excluded:** ค้นหารหัสงานผลิต MEMOIR and รายการงานทดลอง, and
-any external workbook ID. No LINE_Leads or other historical source outside this
-exact registry is fetched in this phase. The file names and tabs are not used to
-authorize an arbitrary spreadsheet ID.
+MEMOIR, arbitrary workbook IDs, unknown/hidden/config/credential tabs and
+formula-derived cross-business data are not valid WM sources. A successful
+metadata check never grants a production role or permission to read a row.
 
-## Run locally
+## Read-only preflight
 
-Python 3.10+. From `wm-business-hub/tools/source-audit/`:
+Python 3.10+. Install only the dependencies you need:
 
-```sh
-python source_audit.py inventory
-python -m pip install 'openpyxl>=3.1,<4'
-python -m unittest discover -s tests -v
-```
+    python -m pip install 'google-auth[requests]>=2,<3' 'openpyxl>=3.1,<4'
+    python -m unittest discover -s tests -v
 
-### Offline (no credential or network needed)
+The live preflight requires an explicitly supplied service account with
+existing lawful Viewer access; no ambient credentials are used. Use a
+private credential file and do not commit it to GitHub or replace existing
+production keys.
 
-Obtain an authorized .xlsx export of each selected approved spreadsheet. Create
-an **external private** manifest. Example (one source, replace the file path):
+    export GOOGLE_APPLICATION_CREDENTIALS=/private/readonly-service-account.json
+    python source_audit.py google --source jobs --source customers --source ledger --source documents --confirm-wm-only
 
-```json
-[
-  {
-    "key": "jobs",
-    "spreadsheet_id": "1Dl3Sa2AnQtreBTSE3lRg7l24IYGm9x319gC2noSAaz8",
-    "path": "/private/exports/WM-jobs.xlsx"
-  }
-]
-```
+The request uses read-only Sheets OAuth scope and fixed-host GET requests.
+The preflight checks exact returned workbook ID, unique registered worksheet
+ID, visible sheet, expected source/header scope, grid bounds and the exact
+returned range; no other worksheet is fetched. The status JSON contains
+registry keys, counts and readiness only. It emits no source IDs, tab names,
+header text, raw values, formulas, customer names or amounts. It creates no
+snapshot. For jobs/customers it stops at metadata. For eligible ledger and
+document sources a header mismatch is a review requirement, not permission
+to guess fields. Any invalid/hidden/mismatched scope fails closed.
 
-Then run, keeping all input/output outside Git repositories:
+The previously available live full-workbook snapshot operation is blocked.
+The current user's connected Sheets account can be used to validate exact
+source metadata and bounded headers separately; that is not proof the
+future runtime service account has authorization.
 
-```sh
-python source_audit.py offline --manifest /private/exports/manifest.json \
-  --out /private/backups/wm-2026-12-23 --confirm-wm-only
-```
+## Offline synthetic / operator-attested exports
 
-An XLSX does not prove its originating Google spreadsheet ID. The report labels
-this mode `operator_attested_export_not_verified_google_id`. The operator must
-confirm the exported file belongs to the declared source. Files or tabs
-identified as MEMOIR are rejected/skipped. Unknown headers are marked for review,
-not assigned inferred columns.
+Offline analysis does not contact Google or the network. It is permitted
+only for an externally attested ledger or document export; jobs/customers
+remain blocked until the WM-only source boundary is established. The
+accepted offline sheet titles are limited to the exact ledger/header/items
+scope already declared by this foundation. All other visible tabs are
+skipped, as are hidden or credential-related tabs. An XLSX file alone cannot
+prove its originating spreadsheet ID.
 
-### Live Google Sheets read-only mode
+Create a private manifest (never commit it or its data):
 
-Requires deliberately supplied service account credentials with existing lawful
-Viewer access to the selected exact WM worksheets. Do not replace existing
-Render or production service account keys; a read-only account is preferable.
-The tool requests the `spreadsheets.readonly` OAuth scope and uses GET only
-against the fixed Google Sheets endpoint. No ambient credentials are used.
-Never send credentials in chat or commit them to GitHub.
+    [{"key":"documents","spreadsheet_id":"<registered ID>","path":"/private/exports/WM-documents.xlsx"}]
 
-```sh
-python -m pip install 'google-auth[requests]>=2,<3'
-export GOOGLE_APPLICATION_CREDENTIALS=/private/readonly-service-account.json
-python source_audit.py google --source jobs --source customers --source ledger \
-  --source documents --out /private/backups/wm-google-2026-12-23 --confirm-wm-only
-```
+Then run with an output directory that does not already exist:
 
-The tool checks the returned spreadsheet ID and approved worksheet ID before
-reading rows. It refuses unknown sources and redirects. No live Google API
-access was used in development; credential/access configuration remains to be
-verified by the owner.
+    python source_audit.py offline --manifest /private/exports/manifest.json --out /private/backups/wm-audit --confirm-wm-only
 
-## Output and mapping safeguards
+Operator attestation is required: the file belongs to the declared source,
+the permitted tabs are exclusively WM, and output storage is appropriate.
+Snapshots contain original raw data and must stay out of Git working trees
+and other shared destinations. The tool writes private directories (0700)
+and files (0600 on supporting systems), SHA-256 hashes, and no overwrite of
+previous backups. No financial values are corrected, no production records
+or work identifiers are created or bound, and no private files are uploaded.
+The optional preview contains provisional row locators, not immutable keys.
 
-The output must be a **new private directory** outside a Git working tree,
-parent directory already created. Files are 0600, directory 0700 on supporting
-systems; permissions on other platforms should be checked by the operator.
-The generated manifest contains SHA-256 hashes for integrity checking. Raw
-snapshots contain customer and financial data; these must not be uploaded or
-shared by default. Full-file encryption and external backup retention policy
-are separate operator responsibilities.
+## Authorization and release gate
 
-- Each snapshot preserves visible permitted tab values and formulas, tab title,
-  Google gid if known, source ID, and capture timestamp. Hidden tabs, config,
-  settings, credential-related tabs and known MEMOIR names are metadata-only.
-  The tool intentionally does **not** copy tokens or settings values.
-- No formatting, charts, file attachments, revision history, Apps Script or full
-  workbook binary is included. Formula and value API reads are sequential and
-  not an atomic export; for exact backups preserve the authorized original XLSX
-  separately. XLSX cached calculations may be stale or absent.
-- Bounds (250,000 cells per tab/read; 2,000,000 per source across values/formulas)
-  cause a clear refusal rather than silently truncating or pretending a partial
-  snapshot is complete. No data are saved if source collection fails.
-- Mapping uses explicit recognized header labels, avoids positional guesses,
-  does not treat total or dashboard rows as job/finance records, and produces
-  review counts for missing values, invalid amounts, balance discrepancies and
-  duplicate slip refs. Raw job statuses/amounts are preserved. There is no
-  automatic VAT, withholding, ledger or profit correction.
-- Default mapping output includes only aggregate counts and matched column
-  numbers. Optional `--include-records` creates a private row preview with
-  source sheet/tab, row locator and original raw values. Row locators are
-  provisional; they are not immutable IDs across sorting or sheet edits. Before
-  a later migration, review sample mappings, develop durable row identifiers and
-  deduplicate with human approval. No auto-link of customers or payments.
+The role/business function is a small default-deny **policy foundation** for a
+future authenticated adapter. The caller must supply actor identity from
+verified server-side membership. It denies other businesses, raw LINE,
+unknown sources and all writes. Accounting cannot read raw customer
+histories. No new real team member or role has been assigned.
 
-## Permissions foundation and production gate
+Before release:
+1. Confirm a separately isolated, attested WM-only job and customer feed.
+2. Confirm the actual team members, roles and exact permitted data.
+3. Validate any future runtime identity's access and production API role
+   enforcement, including child/junction records and cross-business tests.
+4. Keep read-only staged until checks pass and the owner approves the release.
 
-`allowed(Actor(...), source, purpose)` is a small, default-deny policy for a
-future authenticated server. It distinguishes summary, raw rows, inventory and
-owner/admin backup. The caller of this function must supply the actor from
-verified server-side membership, not a user-controlled role or business code.
-It denies any non-WM business, MEMOIR, unknown source, raw LINE and all writes.
-Accounting can inspect raw jobs/ledger/documents, not raw customer histories.
-Designer/production/viewer roles are not granted financial raw access here.
+Do not deploy this branch or apply SQL migrations from this readiness task.
 
-The CLI itself relies on the local operator's OS permissions and explicitly
-supplied Google Viewer credentials, not this future application-role policy.
-It is **not a live authorization service**. Existing multi-business schema
-still requires actual server authentication, role/membership enforcement,
-PostgreSQL RLS including junction/child records, and tests for cross-tenant
-isolation before a production API. The schema migration has not been run.
-No existing records are changed by this branch.
+## Tests
 
-## Verified locally
-
-Six tests exercise the exact allowlist, explicit exclusions, default-deny
-role/business separation, fake authenticated GET responses with identity
-validation and config skipping, real synthetic XLSX parsing/attestation,
-formula preservation, private output file permissions/hash manifest,
-unknown headers, outstanding discrepancy and duplicate reference detection.
-Tests contain only synthetic data.
+Fifteen local test cases cover exact workbook identity, role/business
+default-deny, no raw live reads, metadata-only mixed-source checks, bounded
+ledger/document headers, unknown/hidden/changed/duplicate worksheet denial,
+mismatched ranges, no header data emitted, synthetic spreadsheet mapping,
+offline attestation, unknown offline tab exclusion and private output.
+All tests are synthetic; no service account or live raw rows are used.
